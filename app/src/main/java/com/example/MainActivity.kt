@@ -339,6 +339,7 @@ private fun IrBridgeRoot(viewModel: MainViewModel) {
                                 onStopServer = viewModel::stopBridgeServer,
                                 onStartLanScan = viewModel::startLanScan,
                                 onRunNetworkHeal = viewModel::runNetworkTroubleshoot,
+                                onSaveCurrentWifi = viewModel::saveCurrentWifiNetwork,
                                 onClearRememberedWifi = viewModel::clearRememberedWifi,
                                 onApplyMqtt = viewModel::applyAndConnectMqtt,
                                 onSyncMqttNow = viewModel::syncMqttDiscoveryNow,

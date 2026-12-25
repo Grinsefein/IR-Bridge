@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BatterySaver
+import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Healing
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.rounded.BookmarkAdded
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -105,6 +107,7 @@ fun BridgeScreen(
     onStopServer: () -> Unit,
     onStartLanScan: () -> Unit,
     onRunNetworkHeal: () -> Unit,
+    onSaveCurrentWifi: () -> Unit,
     onClearRememberedWifi: () -> Unit,
     onApplyMqtt: (enabled: Boolean, host: String, port: Int, user: String, pass: String, deviceId: String, deviceName: String, prefix: String) -> Unit,
     onSyncMqttNow: () -> Unit,
@@ -721,10 +724,31 @@ fun BridgeScreen(
                                 StatusLedPill(label = healLabel, dotColor = healColor)
                             }
                         }
+                        val isCurrentSaved = settings.lastGoodWifiSsid.isNotBlank() &&
+                            networkHealState.currentSsid.isNotBlank() &&
+                            settings.lastGoodWifiSsid.equals(networkHealState.currentSsid, ignoreCase = true)
+                        IconButton(
+                            onClick = onSaveCurrentWifi,
+                            modifier = Modifier.testTag("save_current_wifi_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (isCurrentSaved) Icons.Rounded.BookmarkAdded else Icons.Outlined.BookmarkAdd,
+                                contentDescription = if (isCurrentSaved) {
+                                    "Aktuelles WLAN ist als Zielnetzwerk gespeichert"
+                                } else {
+                                    "Aktuelles WLAN als Zielnetzwerk speichern"
+                                },
+                                tint = if (isCurrentSaved) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                            )
+                        }
                     }
 
                     Text(
-                        text = "Prüft bei Verbindungsfehlern zuerst das Subnetz. Passt es nicht, probiert die App gespeicherte WLANs durch (gemerktes Ziel-WLAN immer zuerst) – bei Bedarf auch per Root (su) – und merkt sich das funktionierende Netz dauerhaft.",
+                        text = "Tippe oben rechts auf das Speichern-Symbol, um das aktuelle WLAN fest als Zielnetzwerk zu hinterlegen. Bei Verbindungsfehlern versucht die Selbstheilung immer wieder, sich dorthin zu verbinden (bei Bedarf per Root/su).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

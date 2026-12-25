@@ -61,6 +61,41 @@ class WifiAutoHealerTest {
         """.trimIndent()
         val xmlParsed = WifiAutoHealer.parseWifiConfigStoreXml(xml)
         assertEquals(listOf("Home&IoT", "Guest"), xmlParsed.map { it.ssid })
+        assertTrue(xmlParsed.all { it.networkId == -1 })
+    }
+
+    @Test
+    fun parsesWpaCliStatusAndCmdWifiOutputs() {
+        val wpaStatus = """
+            bssid=aa:bb:cc:dd:ee:ff
+            freq=5180
+            ssid=Heimnetz-5G
+            wpa_state=COMPLETED
+        """.trimIndent()
+        assertEquals("Heimnetz-5G", WifiAutoHealer.parseWpaCliStatusSsid(wpaStatus))
+        assertEquals("", WifiAutoHealer.parseWpaCliStatusSsid("wpa_state=DISCONNECTED"))
+
+        val cmdStatus = """
+            Wifi is enabled
+            Wifi is connected to "Mein WLAN"
+            WifiInfo: SSID: "Mein WLAN", BSSID: aa:bb:cc:dd:ee:ff
+        """.trimIndent()
+        assertEquals("Mein WLAN", WifiAutoHealer.parseCmdWifiStatusSsid(cmdStatus))
+
+        val cmdList = """
+            Network Id      SSID                         Security type
+            0               Heimnetz 5G                  wpa2-psk
+            3               Gast-WLAN                    open
+            7               IoT_Netz                     wpa3-sae
+        """.trimIndent()
+        val networks = WifiAutoHealer.parseCmdWifiListNetworks(cmdList)
+        assertEquals(3, networks.size)
+        assertEquals(0, networks[0].networkId)
+        assertEquals("Heimnetz 5G", networks[0].ssid)
+        assertEquals(3, networks[1].networkId)
+        assertEquals("Gast-WLAN", networks[1].ssid)
+        assertEquals(7, networks[2].networkId)
+        assertEquals("IoT_Netz", networks[2].ssid)
     }
 
     @Test
@@ -87,6 +122,31 @@ class WifiAutoHealerTest {
             includeCurrentAtEnd = true,
         )
         assertEquals(listOf("Heimnetz-5G", "Nachbar-Repeater", "Gast-WLAN"), orderedWithCur.map { it.ssid })
+
+        val injectedWhenEmpty = WifiAutoHealer.orderCandidates(
+            saved = emptyList(),
+            currentSsid = "Heimnetz-5G",
+            preferredSsid = "heimnetz-5g",
+            preferredNetId = 5,
+            includeCurrentAtEnd = false,
+            alwaysIncludePreferred = true,
+        )
+        assertEquals(1, injectedWhenEmpty.size)
+        assertEquals("heimnetz-5g", injectedWhenEmpty[0].ssid)
+        assertEquals(5, injectedWhenEmpty[0].networkId)
+
+        val dedupPrefersValidId = WifiAutoHealer.orderCandidates(
+            saved = listOf(
+                SavedWifiNetwork(networkId = -1, ssid = "Heimnetz-5G", fromRoot = true),
+                SavedWifiNetwork(networkId = 4, ssid = "heimnetz-5g", isCurrent = true, fromRoot = true),
+            ),
+            currentSsid = "Heimnetz-5G",
+            preferredSsid = "Heimnetz-5G",
+            preferredNetId = -1,
+            alwaysIncludePreferred = true,
+        )
+        assertEquals(1, dedupPrefersValidId.size)
+        assertEquals(4, dedupPrefersValidId[0].networkId)
     }
 
     @Test

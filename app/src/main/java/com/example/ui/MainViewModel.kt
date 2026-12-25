@@ -207,9 +207,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun saveCurrentWifiNetwork() {
+        viewModelScope.launch {
+            val (ok, msg) = WifiAutoHealer.saveCurrentNetworkManually(app, settings)
+            refreshDeviceInfo()
+            _statusBanner.value = StatusBanner(msg, isError = !ok)
+        }
+    }
+
     fun clearRememberedWifi() {
         settings.clearRememberedWifi()
-        _statusBanner.value = StatusBanner("Gemerktes WLAN zurückgesetzt.")
+        _statusBanner.value = StatusBanner("Gemerktes Ziel-WLAN zurückgesetzt.")
     }
 
     fun startLanScan() {
