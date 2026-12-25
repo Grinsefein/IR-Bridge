@@ -274,9 +274,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _selectedRemoteId.value = lastRemoteId
             }
 
+            val autoSummary = if (lastRemoteId != null && importedRemotes == 1) {
+                val remote = repo.getAllRemotes().firstOrNull { it.id == lastRemoteId }
+                val sigs = repo.getAllSignals().filter { it.remoteId == lastRemoteId }
+                val classified = sigs.map { RecommendationEngine.classifySignal(it) }
+                val mapped = classified.count { it.role != com.example.routine.SignalRole.UNKNOWN }
+                val category = RecommendationEngine.categorizeDevice(remote?.name.orEmpty(), classified)
+                " · ${category.labelDe}, $mapped/${sigs.size} erkannt"
+            } else ""
+
             val message = when {
                 importedRemotes == 0 -> "Import fehlgeschlagen (${errors.joinToString(", ")})."
-                errors.isEmpty() -> "$importedRemotes Fernbedienung(en) mit $totalSignals Tasten importiert."
+                errors.isEmpty() -> "$importedRemotes Fernbedienung(en) mit $totalSignals Tasten importiert$autoSummary."
                 else -> "$importedRemotes importiert ($totalSignals Tasten). Fehler bei: ${errors.joinToString(", ")}"
             }
             _statusBanner.value = StatusBanner(message, isError = importedRemotes == 0)
@@ -448,8 +457,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val res = repo.importIrContent(remoteName, fileName, content)
             res.onSuccess { outcome ->
                 _selectedRemoteId.value = outcome.remoteId
+                val sigs = repo.getAllSignals().filter { it.remoteId == outcome.remoteId }
+                val classified = sigs.map { RecommendationEngine.classifySignal(it) }
+                val mapped = classified.count { it.role != com.example.routine.SignalRole.UNKNOWN }
+                val category = RecommendationEngine.categorizeDevice(remoteName, classified)
                 val extra = if (outcome.warning != null) " (${outcome.warning})" else ""
-                _statusBanner.value = StatusBanner("${outcome.importedCount} Tasten importiert$extra")
+                _statusBanner.value = StatusBanner("${outcome.importedCount} Tasten importiert · ${category.labelDe}, $mapped/${sigs.size} erkannt$extra")
             }.onFailure { err ->
                 _statusBanner.value = StatusBanner(err.message ?: "Import fehlgeschlagen.", isError = true)
             }
@@ -468,6 +481,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.renameRemote(remoteId, newName)
             _statusBanner.value = StatusBanner("Fernbedienung umbenannt.")
+        }
+    }
+
+    fun autoMapRemote(remoteId: Long) {
+        viewModelScope.launch {
+            repo.resetRoleOverridesForRemote(remoteId)
+            val remote = repo.getAllRemotes().firstOrNull { it.id == remoteId }
+            val sigs = repo.getAllSignals().filter { it.remoteId == remoteId }
+            val classified = sigs.map { RecommendationEngine.classifySignal(it) }
+            val mapped = classified.count { it.role != com.example.routine.SignalRole.UNKNOWN }
+            val category = RecommendationEngine.categorizeDevice(remote?.name.orEmpty(), classified)
+            _statusBanner.value = StatusBanner(
+                "Auto-Zuordnung: ${category.labelDe} · $mapped/${sigs.size} Tasten erkannt."
+            )
         }
     }
 

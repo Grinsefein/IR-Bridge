@@ -108,6 +108,7 @@ fun RemotesScreen(
     onImportText: (String, String, String) -> Unit,
     onLoadSample: () -> Unit,
     onRenameRemote: (Long, String) -> Unit,
+    onAutoMapRemote: (Long) -> Unit,
     onDeleteRemote: (Long) -> Unit,
     onUpdateSignal: (IrSignalEntity) -> Unit,
     onDeleteSignal: (Long) -> Unit,
@@ -316,6 +317,14 @@ fun RemotesScreen(
                             onClick = {
                                 showRemoteMenu = false
                                 showRenameRemoteDialog = true
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Rollen automatisch zuordnen") },
+                            leadingIcon = { Icon(Icons.Rounded.Bolt, contentDescription = null) },
+                            onClick = {
+                                showRemoteMenu = false
+                                selectedRemote?.id?.let(onAutoMapRemote)
                             },
                         )
                         DropdownMenuItem(
@@ -545,7 +554,7 @@ fun RemotesScreen(
                     style = MaterialTheme.typography.titleLarge,
                 )
                 Text(
-                    text = "Unterstützt sowohl geparste Protokolle (NEC, NECext, Samsung32, RC5, RC6, SIRC, Kaseikyo) als auch RAW-Signale.",
+                    text = "Unterstützt sowohl geparste Protokolle (NEC, NECext, NEC42, Samsung32, RC5, RC5X, RC6, SIRC, Kaseikyo, Pioneer, RCA) als auch RAW-Signale.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -803,7 +812,18 @@ private fun IrKeyCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (showOriginalName && signal.originalName != signal.displayName) {
+                if (editMode) {
+                    val role = remember(signal.id, signal.displayName, signal.originalName, signal.roleOverride) {
+                        RecommendationEngine.classifySignal(signal).role
+                    }
+                    Text(
+                        text = if (signal.roleOverride != null) "Manuell: ${role.labelDe}" else "Auto: ${role.labelDe}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (role == SignalRole.UNKNOWN) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else if (showOriginalName && signal.originalName != signal.displayName) {
                     Text(
                         text = "Orig: ${signal.originalName}",
                         style = MaterialTheme.typography.bodySmall,

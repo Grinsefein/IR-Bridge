@@ -78,7 +78,7 @@ object FlipperIrParser {
         val signals = mutableListOf<ParsedIrSignal>()
         var skipped = 0
 
-        val normalized = content.replace("\r\n", "\n").replace("\r", "\n")
+        val normalized = content.removePrefix("\uFEFF").replace("\r\n", "\n").replace("\r", "\n")
         val lines = normalized.lines()
 
         var current = mutableMapOf<String, String>()
@@ -173,14 +173,23 @@ object FlipperIrParser {
     }
 
     fun suggestAccentTag(name: String): String {
-        val n = name.lowercase()
+        val spaced = name
+            .replace(Regex("([a-z0-9])([A-Z])"), "$1_$2")
+            .lowercase()
+            .replace("ä", "ae")
+            .replace("ö", "oe")
+            .replace("ü", "ue")
+            .replace("ß", "ss")
+        val tokens = spaced.split(Regex("[^a-z0-9+\\-]+")).filter { it.isNotEmpty() }.toSet()
+        fun has(vararg words: String) = words.any { it in tokens }
         return when {
-            n.contains("blau") || n.contains("blue") -> "blue"
-            n.contains("grun") || n.contains("grün") || n.contains("green") -> "green"
-            n.contains("rot") || n.contains("red") || n == "aus" || n.contains("off") || n.contains("power") -> "red"
-            n.contains("gelb") || n.contains("yellow") || n.contains("hell") || n.contains("warm") -> "amber"
-            n == "an" || n == "on" || n.contains("ein") -> "teal"
-            n.contains("fade") || n.contains("flash") || n.contains("strobe") || n.contains("smooth") -> "violet"
+            has("power", "pwr", "standby", "aus", "off", "poweroff", "ausschalten", "rot", "red", "mute", "stumm") -> "red"
+            has("blau", "blue", "vol+", "vol-", "volume", "lauter", "leiser", "hdmi", "source", "input", "quelle") -> "blue"
+            has("grun", "gruen", "green", "play", "ok", "enter", "select") -> "green"
+            has("gelb", "yellow", "hell", "heller", "warm", "warmweiss", "bright", "amber") -> "amber"
+            has("an", "ein", "on", "poweron", "einschalten", "ch+", "ch-", "channel", "kanal", "prog+", "prog-") -> "teal"
+            has("fade", "flash", "strobe", "smooth", "mode", "modus", "menu", "home", "smart", "netflix", "youtube") -> "violet"
+            has("orange") -> "orange"
             else -> "default"
         }
     }

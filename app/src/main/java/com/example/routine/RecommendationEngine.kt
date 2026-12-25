@@ -240,111 +240,247 @@ object RecommendationEngine {
         val clean = normalize(name)
         if (clean.isEmpty()) return SignalRole.UNKNOWN
 
-        // Exakte Power-Unterscheidung zuerst (entscheidend für IR-Sicherheit!)
-        val powerToggleTokens = setOf("power", "pwr", "standby", "ein_aus", "on_off", "an_aus", "toggle")
-        if (clean in powerToggleTokens || clean.contains("power_toggle") || clean.contains("ein_aus") || clean.contains("on_off")) {
+        val tokens = clean.split("_").filter { it.isNotEmpty() }
+        // Häufige IRDB-/Flipper-Präfixe abstreifen (z. B. KEY_POWER, BTN_MUTE, TV_POWER, IR_VOL_UP)
+        val strippedTokens = stripCommonPrefixes(tokens)
+        val stripped = strippedTokens.joinToString("_").ifEmpty { clean }
+        val tokenSet = strippedTokens.toSet()
+        val allTokenSet = tokens.toSet()
+        val compact = stripped.replace("_", "")
+
+        // 1. Power-Unterscheidung zuerst (entscheidend für IR-Sicherheit & Vermeidung von TV/Source-Fehlzuordnungen!)
+        val powerToggleExact = setOf(
+            "power", "pwr", "standby", "ein_aus", "on_off", "an_aus", "toggle",
+            "power_toggle", "pwr_toggle", "pwr_tgl", "power_tgl", "toggle_power",
+            "powertoggle", "powerstandby", "onoff", "einaus", "anaus", "main_power",
+        )
+        val powerOnExact = setOf(
+            "an", "ein", "on", "power_on", "pwr_on", "einschalten", "start", "wake",
+            "wakeup", "wake_up", "poweron", "pwron", "discrete_on", "all_on", "standby_on",
+        )
+        val powerOffExact = setOf(
+            "aus", "off", "power_off", "pwr_off", "ausschalten", "sleep", "stop_power",
+            "poweroff", "pwroff", "discrete_off", "all_off", "standby_off", "shutdown",
+            "power_down", "sleep_timer",
+        )
+
+        if (stripped in powerToggleExact || clean in powerToggleExact || compact in powerToggleExact) {
             return SignalRole.POWER_TOGGLE
         }
-        val powerOnExact = setOf("an", "ein", "on", "power_on", "pwr_on", "einschalten", "start", "wake")
-        if (clean in powerOnExact || clean.endsWith("_on") || clean.contains("power_on")) {
+        if (stripped in powerOnExact || clean in powerOnExact || compact in powerOnExact ||
+            (hasToken(tokenSet, "power", "pwr") && hasToken(tokenSet, "on", "an", "ein")) ||
+            stripped.endsWith("_on") && !hasToken(tokenSet, "audio", "sub", "subtitle", "cc", "eco", "mute", "hdr", "mode")
+        ) {
             return SignalRole.POWER_ON
         }
-        val powerOffExact = setOf("aus", "off", "power_off", "pwr_off", "ausschalten", "sleep", "stop")
-        if (clean in powerOffExact || clean.endsWith("_off") || clean.contains("power_off")) {
+        if (stripped in powerOffExact || clean in powerOffExact || compact in powerOffExact ||
+            (hasToken(tokenSet, "power", "pwr") && hasToken(tokenSet, "off", "aus")) ||
+            stripped.endsWith("_off") && !hasToken(tokenSet, "audio", "sub", "subtitle", "cc", "eco", "mute", "hdr", "mode")
+        ) {
             return SignalRole.POWER_OFF
         }
+        // "Stop" alleine nur als POWER_OFF, nicht "stop_playback" -> Playback-Navigation
+        if (stripped == "stop") {
+            return SignalRole.POWER_OFF
+        }
+        // Falls "power" / "pwr" noch als Token vorkommt (z. B. "tv_power", "main_pwr")
+        if (hasToken(allTokenSet, "power", "pwr", "standby") &&
+            !hasToken(allTokenSet, "save", "saving", "eco", "mode", "led", "light")
+        ) {
+            return SignalRole.POWER_TOGGLE
+        }
 
-        // Helligkeit
-        if (matchesAny(clean, listOf("hell", "heller", "bright", "dim_up", "dim+", "lum+", "light_up", "up_bright"))) {
+        // 2. Audio (vor Navigation prüfen, damit vol_up / vol_down nicht als up/down landen!)
+        if (hasToken(tokenSet, "mute", "unmute", "stumm", "silence", "quiet", "ton_aus") ||
+            compact in setOf("tonaus", "audiomute", "volmute", "keymute", "muteunmute") ||
+            (hasToken(tokenSet, "ton", "sound", "audio") && hasToken(tokenSet, "aus", "off", "mute"))
+        ) {
+            return SignalRole.AUDIO_MUTE
+        }
+        val isVolumeContext = hasToken(tokenSet, "vol", "vol+", "vol-", "volume", "lautstaerke", "lauter", "leiser", "laut", "leise", "sound", "v+", "v-") ||
+            compact.startsWith("volume") || compact.startsWith("volup") || compact.startsWith("voldn") || compact.startsWith("voldown")
+        if (isVolumeContext) {
+            if (hasToken(tokenSet, "vol+", "v+", "up", "plus", "inc", "raise", "lauter", "laut", "+") ||
+                compact.endsWith("up") || compact.endsWith("+")
+            ) {
+                return SignalRole.AUDIO_UP
+            }
+            if (hasToken(tokenSet, "vol-", "v-", "down", "dn", "minus", "dec", "lower", "leiser", "leise", "-") ||
+                compact.endsWith("down") || compact.endsWith("dn") || compact.endsWith("-")
+            ) {
+                return SignalRole.AUDIO_DOWN
+            }
+        }
+        if (compact == "vol+" || compact == "volume+" || compact == "lautstaerke+") return SignalRole.AUDIO_UP
+        if (compact == "vol-" || compact == "volume-" || compact == "lautstaerke-") return SignalRole.AUDIO_DOWN
+
+        // 3. Helligkeit (LED & Display)
+        if (hasToken(tokenSet, "hell", "heller", "bright", "bright+", "brighter", "brightness+", "bri+", "dim+", "lum+", "light+", "dimm+") ||
+            compact in setOf("brightnessup", "brightup", "briup", "dimup", "lumup", "lightup", "upbright", "helligkeit+", "helligkeitup") ||
+            (hasToken(tokenSet, "bright", "brightness", "bri", "hell", "helligkeit", "lum", "backlight") && hasToken(tokenSet, "up", "plus", "+"))
+        ) {
             return SignalRole.BRIGHTNESS_UP
         }
-        if (matchesAny(clean, listOf("dunkel", "dunkler", "dim", "dim_down", "dim-", "dark", "night", "nacht"))) {
+        if (hasToken(tokenSet, "dunkel", "dunkler", "dim", "dim-", "dimmer", "bright-", "brightness-", "bri-", "lum-", "light-", "dark", "night", "nacht", "dimm-", "nachtlicht") ||
+            compact in setOf("brightnessdown", "brightdown", "bridown", "dimdown", "dimdn", "lumdown", "lightdown", "helligkeit-", "helligkeitdown", "nightlight", "nightmode") ||
+            (hasToken(tokenSet, "bright", "brightness", "bri", "hell", "helligkeit", "lum", "backlight", "dim") && hasToken(tokenSet, "down", "dn", "minus", "-"))
+        ) {
             return SignalRole.BRIGHTNESS_DOWN
         }
 
-        // Disco-Effekte (explizit ausschließen in Simulation!)
-        if (matchesAny(clean, listOf("strobe", "flash", "party", "disco", "blink", "jump", "blitz"))) {
+        // 4. Disco-Effekte (explizit ausschließen in Simulation!)
+        if (hasToken(tokenSet, "strobe", "flash", "party", "disco", "blink", "blinken", "jump", "jump3", "jump7", "blitz", "sos", "rave")) {
             return SignalRole.EFFECT_DISCO
         }
 
-        // Sanfte Effekte
-        if (matchesAny(clean, listOf("fade", "smooth", "cycle", "pulse", "breathe", "auto", "mode", "wechsel", "slow"))) {
-            return SignalRole.EFFECT_CALM
-        }
-
-        // Ruhige Farben (inkl. Tippfehler/ASCII wie "grun", "grn", "weiss")
-        if (matchesAny(clean, listOf("warm", "weiss", "white", "gelb", "yellow", "orange", "amber", "blau", "blue", "grun", "green", "cyan", "turkis", "rosa", "pink", "lila", "violett", "purple", "red", "rot", "w1", "w2"))) {
-            return SignalRole.COLOR_CALM
-        }
-
-        // Audio
-        if (matchesAny(clean, listOf("mute", "stumm", "silence"))) {
-            return SignalRole.AUDIO_MUTE
-        }
-        if (matchesAny(clean, listOf("vol_up", "vol+", "volume_up", "lauter", "laut"))) {
-            return SignalRole.AUDIO_UP
-        }
-        if (matchesAny(clean, listOf("vol_down", "vol-", "volume_down", "leiser", "leise"))) {
-            return SignalRole.AUDIO_DOWN
-        }
-
-        // Sichere Medien-Navigation (für "Lebendigkeit" ohne Lärm)
-        if (matchesAny(clean, listOf("ch+", "ch-", "ch_up", "ch_down", "channel", "prog+", "prog-", "guide", "info", "menu", "epg", "up", "down", "left", "right", "ok", "next", "prev", "zap"))) {
-            return SignalRole.MEDIA_NAV_SAFE
-        }
-
-        // Quellen / Input
-        if (matchesAny(clean, listOf("hdmi", "input", "source", "av", "tv", "aux", "bt", "bluetooth", "opt", "optical"))) {
-            return SignalRole.SOURCE_INPUT
-        }
-
-        // Klima / Ventilator
-        if (matchesAny(clean, listOf("swing", "speed", "fan", "stufe", "lufter", "ventilator"))) {
+        // 5. Klima / Ventilator (vor Media prüfen, damit fan_up / temp_up / speed_up nicht als Navigation landen!)
+        if (hasToken(tokenSet, "swing", "speed", "fan", "stufe", "lufter", "luefter", "ventilator", "breeze", "oscillate", "oszi", "airflow", "turbo") ||
+            compact.startsWith("fanspeed") || compact.startsWith("windspeed")
+        ) {
             return SignalRole.FAN_SPEED
         }
-        if (matchesAny(clean, listOf("cool", "heat", "eco", "temp", "kalt", "kuhlen", "heizen", "ac"))) {
+        if (hasToken(tokenSet, "cool", "heat", "eco", "temp", "temp+", "temp-", "temperature", "kalt", "kuhlen", "kuehlen", "heizen", "dry", "dehumidify", "ac", "climate", "klima", "thermostat") ||
+            compact.startsWith("tempup") || compact.startsWith("tempdown")
+        ) {
             return SignalRole.CLIMATE_MODE
         }
 
-        // Fuzzy-Fallback für häufige Kurzformen
-        if (fuzzyNear(clean, "grun", 1) || fuzzyNear(clean, "blau", 1) || fuzzyNear(clean, "gelb", 1)) {
-            return SignalRole.COLOR_CALM
+        // 6. Sanfte Licht-Effekte
+        if (hasToken(tokenSet, "fade", "fade3", "fade7", "smooth", "cycle", "pulse", "breathe", "auto", "mode", "modus", "wechsel", "slow", "candle", "kerze", "rainbow", "regenbogen", "effect", "effekt", "scene", "szene", "preset")) {
+            return SignalRole.EFFECT_CALM
         }
-        if (fuzzyNear(clean, "power", 1)) {
-            return SignalRole.POWER_TOGGLE
+
+        // 7. Ruhige Farben (token-sicher! "infrared", "paired", "rotate", "credits" treffen NICHT mehr!)
+        val colorTokens = setOf(
+            "warm", "warmweiss", "warmwhite", "kaltweiss", "coolwhite", "daylight", "tageslicht",
+            "weiss", "white", "gelb", "yellow", "orange", "amber", "bernstein", "gold",
+            "blau", "blue", "grun", "gruen", "green", "cyan", "turkis", "tuerkis", "aqua", "teal",
+            "rosa", "pink", "magenta", "lila", "violett", "violet", "purple", "red", "rot",
+            "indigo", "lavender", "lavendel", "coral", "lime", "w1", "w2", "ww", "cw",
+            "r", "g", "b", "w", "rgb", "ww+", "cw+",
+        )
+        if (stripped in colorTokens || hasToken(tokenSet, *colorTokens.toTypedArray())) {
+            // Spezielles R/G/B/W/Y: "w" oder "r" nur bei exakt einem Buchstaben als Farbe werten
+            val matchedSingle = stripped.length == 1 && stripped in setOf("r", "g", "b", "w")
+            val nonSingleMatch = tokenSet.any { it.length > 1 && it in colorTokens } || stripped in setOf("w1", "w2", "ww", "cw")
+            if (matchedSingle || nonSingleMatch) {
+                return SignalRole.COLOR_CALM
+            }
+        }
+
+        // 8. Quellen / Input (token-sicher! "favorite", "save", "options", "stop" treffen NICHT mehr!)
+        val isHdmi = tokenSet.any { it == "hdmi" || it.matches(Regex("hdmi[0-9]+")) }
+        val isAv = tokenSet.any { it == "av" || it.matches(Regex("av[0-9]+")) }
+        val isAux = tokenSet.any { it == "aux" || it.matches(Regex("aux[0-9]+")) }
+        val sourceTokens = setOf(
+            "input", "source", "quelle", "eingang", "tv", "dtv", "cable", "kabel", "sat",
+            "usb", "bt", "bluetooth", "opt", "optical", "optisch", "coax", "coaxial",
+            "phono", "tuner", "radio", "dvd", "bluray", "bd", "scart", "vga", "pc", "game",
+            "component", "composite", "ext", "ext1", "ext2", "antenna", "antenne", "cast",
+        )
+        if (isHdmi || isAv || isAux || hasToken(tokenSet, *sourceTokens.toTypedArray()) ||
+            compact in setOf("sourceselect", "inputselect", "tvinput", "tvsource", "hdmiarc")
+        ) {
+            return SignalRole.SOURCE_INPUT
+        }
+
+        // 9. Sichere Medien-Navigation (token-sicher! "setup", "backup", "shutdown", "book" treffen sauber!)
+        val isChannel = hasToken(tokenSet, "ch", "ch+", "ch-", "channel", "kanal", "kanal+", "kanal-", "prog", "prog+", "prog-", "program", "programm", "sender", "sender+", "sender-", "p+", "p-", "page+", "page-", "pg+", "pg-") ||
+            compact.startsWith("channelup") || compact.startsWith("channeldown") || compact.startsWith("chup") ||
+            compact.startsWith("chdn") || compact.startsWith("chdown") || compact.startsWith("progup") ||
+            compact.startsWith("progdn") || compact.startsWith("progdown") || compact.startsWith("pageup") || compact.startsWith("pagedown")
+        val isDigit = stripped.matches(Regex("[0-9]")) || compact.matches(Regex("num[0-9]|digit[0-9]|key[0-9]"))
+        val navTokens = setOf(
+            "guide", "info", "menu", "menue", "epg", "up", "down", "dn", "left", "right",
+            "oben", "unten", "links", "rechts", "ok", "enter", "select", "next", "prev",
+            "previous", "zap", "back", "return", "zuruck", "zurueck", "exit", "home",
+            "smart", "smarttv", "hub", "settings", "setting", "setup", "tools", "options",
+            "option", "list", "chlist", "fav", "favorite", "favorites", "favoriten",
+            "play", "pause", "playpause", "rewind", "rew", "ff", "fwd", "fast", "forward",
+            "fastforward", "skip", "rec", "record", "aufnahme", "eject", "repeat", "shuffle",
+            "sub", "subtitle", "subtitles", "untertitel", "text", "teletext", "ttx",
+            "netflix", "youtube", "prime", "amazon", "disney", "spotify", "plex", "kodi",
+            "apps", "app", "search", "suche", "zoom", "aspect", "format", "picture", "bild",
+            "audio", "lang", "language", "sprache", "last", "recall", "previous_ch",
+            "ch_list", "channel_list", "source_list", "sleep_mode", "ad", "cc", "pip",
+        )
+        if (isChannel || isDigit || hasToken(tokenSet, *navTokens.toTypedArray()) ||
+            compact in setOf("playpause", "fastforward", "lastchannel", "channellist", "smarttv", "smarthub", "arrowup", "arrowdown", "arrowleft", "arrowright")
+        ) {
+            return SignalRole.MEDIA_NAV_SAFE
+        }
+
+        // 10. Fuzzy-Fallback für häufige Kurzformen / Tippfehler (nur bei sinnvoller Länge!)
+        if (compact.length in 3..6) {
+            if (fuzzyNear(compact, "grun", 1) || fuzzyNear(compact, "blau", 1) || fuzzyNear(compact, "gelb", 1)) {
+                return SignalRole.COLOR_CALM
+            }
+            if (fuzzyNear(compact, "power", 1)) {
+                return SignalRole.POWER_TOGGLE
+            }
+            if (fuzzyNear(compact, "mute", 1)) {
+                return SignalRole.AUDIO_MUTE
+            }
         }
 
         return SignalRole.UNKNOWN
     }
 
+    fun isTvLikeProtocol(protocol: String?): Boolean {
+        return when (protocol?.trim()?.lowercase()) {
+            "samsung32", "samsung", "sirc", "sirc12", "sirc15", "sirc20", "sony", "sony12", "sony15", "sony20",
+            "rc5", "rc5x", "rc6", "kaseikyo", "panasonic", "pioneer", "rca" -> true
+            else -> false
+        }
+    }
+
     fun categorizeDevice(remoteName: String, signals: List<ClassifiedSignal>): DeviceCategory {
-        val nameNorm = normalize(remoteName)
+        val nameTokens = normalize(remoteName).split("_").filter { it.isNotEmpty() }.toSet()
         val counts = signals.groupingBy { it.role }.eachCount()
 
-        val lightScore = (counts[SignalRole.BRIGHTNESS_UP] ?: 0) +
-            (counts[SignalRole.BRIGHTNESS_DOWN] ?: 0) +
-            (counts[SignalRole.COLOR_CALM] ?: 0) * 2 +
+        val hasTvProtocol = signals.any { isTvLikeProtocol(it.signal.protocol) }
+        val hasStrongTvButtons = signals.any { sig ->
+            val t = stripCommonPrefixes(normalize(sig.signal.displayName).split("_").filter { it.isNotEmpty() }).toSet()
+            hasToken(t, "ch+", "ch-", "channel", "kanal", "prog+", "prog-", "epg", "guide", "hdmi", "netflix", "youtube", "smart", "teletext", "back", "exit", "home")
+        }
+        val teletextColorCount = signals.count { sig ->
+            val t = normalize(sig.signal.displayName)
+            t in setOf("red", "green", "blue", "yellow", "rot", "grun", "gruen", "blau", "gelb")
+        }
+        // Auf einer TV-Fernbedienung sind Rot/Grün/Blau/Gelb i. d. R. Teletext-Tasten, keine LED-Farben!
+        val effectiveColorCount = if (hasStrongTvButtons || hasTvProtocol) {
+            ((counts[SignalRole.COLOR_CALM] ?: 0) - teletextColorCount).coerceAtLeast(0)
+        } else {
+            counts[SignalRole.COLOR_CALM] ?: 0
+        }
+
+        val lightScore = (counts[SignalRole.BRIGHTNESS_UP] ?: 0) * 2 +
+            (counts[SignalRole.BRIGHTNESS_DOWN] ?: 0) * 2 +
+            effectiveColorCount * 2 +
             (counts[SignalRole.EFFECT_CALM] ?: 0) * 2 +
-            (counts[SignalRole.EFFECT_DISCO] ?: 0) +
-            if (matchesAny(nameNorm, listOf("led", "licht", "light", "lamp", "lampe", "strip", "rgb", "dimmer"))) 3 else 0
+            (counts[SignalRole.EFFECT_DISCO] ?: 0) * 2 +
+            if (hasToken(nameTokens, "led", "licht", "light", "lights", "lamp", "lampe", "strip", "strips", "rgb", "rgbw", "dimmer", "bulb", "kerze", "candle", "wled")) 4 else 0
 
         val tvScore = (counts[SignalRole.MEDIA_NAV_SAFE] ?: 0) * 2 +
-            (counts[SignalRole.SOURCE_INPUT] ?: 0) +
-            if (matchesAny(nameNorm, listOf("tv", "fernseher", "samsung", "lg", "sony", "philips", "fire", "stick", "beamer", "projektor", "receiver"))) 3 else 0
+            (counts[SignalRole.SOURCE_INPUT] ?: 0) * 2 +
+            (if (hasStrongTvButtons) 4 else 0) +
+            (if (hasTvProtocol) 3 else 0) +
+            if (hasToken(nameTokens, "tv", "fernseher", "samsung", "lg", "sony", "philips", "panasonic", "hisense", "tcl", "toshiba", "sharp", "grundig", "metz", "telefunken", "vizio", "roku", "fire", "firetv", "stick", "beamer", "projektor", "projector", "receiver", "appletv", "shield", "sky", "magenta", "dvd", "bluray")) 4 else 0
 
-        val audioScore = (counts[SignalRole.AUDIO_UP] ?: 0) +
-            (counts[SignalRole.AUDIO_DOWN] ?: 0) +
+        val audioScore = (counts[SignalRole.AUDIO_UP] ?: 0) * 2 +
+            (counts[SignalRole.AUDIO_DOWN] ?: 0) * 2 +
             (counts[SignalRole.AUDIO_MUTE] ?: 0) * 2 +
-            if (matchesAny(nameNorm, listOf("audio", "sound", "speaker", "box", "avr", "denon", "yamaha", "bose", "hifi", "radio"))) 3 else 0
+            if (hasToken(nameTokens, "audio", "sound", "soundbar", "speaker", "avr", "denon", "yamaha", "bose", "hifi", "radio", "marantz", "onkyo", "pioneer", "jbl", "sonos", "amp", "amplifier", "verstaerker", "stereo")) 4 else 0
 
         val climateScore = (counts[SignalRole.CLIMATE_MODE] ?: 0) * 2 +
             (counts[SignalRole.FAN_SPEED] ?: 0) * 2 +
-            if (matchesAny(nameNorm, listOf("klima", "ac", "fan", "ventilator", "lufter", "heizung"))) 3 else 0
+            if (hasToken(nameTokens, "klima", "klimaanlage", "ac", "aircon", "hvac", "fan", "ventilator", "lufter", "luefter", "heizung", "heater", "dyson")) 4 else 0
 
+        // Bei TV-Fernbedienungen mit Vol+/Vol-/Mute soll TV_MEDIA vor AUDIO gewinnen, sofern TV-Signale vorhanden sind
         val maxScore = maxOf(lightScore, tvScore, audioScore, climateScore)
         return when {
             maxScore <= 0 -> DeviceCategory.GENERIC_SWITCH
-            tvScore >= lightScore && tvScore >= audioScore && tvScore >= climateScore && tvScore >= 2 -> DeviceCategory.TV_MEDIA
+            tvScore >= lightScore && tvScore >= climateScore && (tvScore >= audioScore || hasStrongTvButtons) && tvScore >= 2 -> DeviceCategory.TV_MEDIA
             lightScore >= audioScore && lightScore >= climateScore -> DeviceCategory.LIGHTING
             climateScore >= audioScore -> DeviceCategory.CLIMATE
             audioScore > 0 -> DeviceCategory.AUDIO
@@ -844,20 +980,114 @@ object RecommendationEngine {
         else -> "Eingeschränkt"
     }
 
-    private fun normalize(value: String): String =
-        value.lowercase()
+    internal fun normalize(value: String): String =
+        value
+            .replace(Regex("([a-z0-9])([A-Z])"), "$1_$2")
+            .replace(Regex("([A-Z]+)([A-Z][a-z])"), "$1_$2")
+            .replace(Regex("([a-zA-Z])([+\\-])"), "$1_$2")
+            .lowercase()
             .replace("ä", "ae")
             .replace("ö", "oe")
             .replace("ü", "ue")
             .replace("ß", "ss")
             .replace(Regex("[^a-z0-9+\\-]+"), "_")
             .trim('_')
+            .let { raw ->
+                // Kompakt-Formen wie "vol_+", "ch_-" wieder sauber zusammenfassen für Token-Vergleiche
+                raw.replace("_+", "+").replace("_-", "-")
+            }
 
-    private fun matchesAny(text: String, keywords: List<String>): Boolean {
-        val tokens = text.split("_").filter { it.isNotEmpty() }
-        return keywords.any { kw ->
-            text == kw || text.contains(kw) || tokens.any { it == kw }
+    private val commonPrefixes = setOf(
+        "key", "btn", "button", "ir", "cmd", "rc", "remote", "ctl", "ctrl",
+        "tv", "led", "lamp", "light", "amp", "avr", "dvd", "bd", "stb", "main", "zone1",
+    )
+
+    private fun stripCommonPrefixes(tokens: List<String>): List<String> {
+        if (tokens.size <= 1) return tokens
+        var idx = 0
+        while (idx < tokens.size - 1 && tokens[idx] in commonPrefixes) {
+            idx++
         }
+        return tokens.subList(idx, tokens.size)
+    }
+
+    private fun hasToken(tokenSet: Set<String>, vararg keywords: String): Boolean {
+        return keywords.any { it in tokenSet }
+    }
+
+    /**
+     * Findet eine Fernbedienung anhand von ID, Name, Dateiname, Slug oder eindeutigem Teil-/Token-Treffer.
+     */
+    fun findMatchingRemote(query: String, remotes: List<IrRemoteEntity>): IrRemoteEntity? {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return null
+        val rq = trimmed.lowercase()
+        val rSlug = FlipperIrParser.toSlug(trimmed)
+        val rNorm = normalize(trimmed)
+
+        remotes.firstOrNull {
+            it.id.toString() == rq ||
+                it.name.lowercase() == rq ||
+                it.sourceFileName.removeSuffix(".ir").removeSuffix(".IR").lowercase() == rq ||
+                FlipperIrParser.toSlug(it.name) == rSlug ||
+                normalize(it.name) == rNorm
+        }?.let { return it }
+
+        val rTokens = rNorm.split("_").filter { it.isNotEmpty() }.toSet()
+        val partialMatches = remotes.filter { remote ->
+            val nameLower = remote.name.lowercase()
+            val nameTokens = normalize(remote.name).split("_").filter { it.isNotEmpty() }.toSet()
+            nameLower.contains(rq) ||
+                rq.contains(nameLower) ||
+                (rTokens.isNotEmpty() && rTokens.all { it in nameTokens })
+        }
+        return partialMatches.firstOrNull()
+    }
+
+    /**
+     * Findet eine Taste intelligent:
+     * 1. Exakter Name / Originalname / Slug
+     * 2. CamelCase- & Präfix-normalisierter Vergleich (z. B. KEY_POWER == Power, VolumeUp == Vol+)
+     * 3. Semantischer Rollen-Treffer (nur bei eindeutiger Rolle, z. B. "Power" -> POWER_TOGGLE/POWER_ON)
+     */
+    fun findBestMatchingSignal(buttonQuery: String, pool: List<IrSignalEntity>): IrSignalEntity? {
+        if (pool.isEmpty()) return null
+        val trimmed = buttonQuery.trim()
+        if (trimmed.isEmpty()) return null
+
+        val bq = trimmed.lowercase()
+        val bSlug = FlipperIrParser.toSlug(trimmed)
+        // 1. Exakt / Slug
+        pool.firstOrNull {
+            it.displayName.lowercase() == bq ||
+                it.originalName.lowercase() == bq ||
+                FlipperIrParser.toSlug(it.displayName) == bSlug ||
+                FlipperIrParser.toSlug(it.originalName) == bSlug
+        }?.let { return it }
+
+        // 2. Normalisiert (CamelCase + IRDB-Präfix abgestreift)
+        val qNorm = normalize(trimmed)
+        val qStripped = stripCommonPrefixes(qNorm.split("_").filter { it.isNotEmpty() }).joinToString("_")
+        pool.firstOrNull { sig ->
+            val dNorm = normalize(sig.displayName)
+            val oNorm = normalize(sig.originalName)
+            val dStripped = stripCommonPrefixes(dNorm.split("_").filter { it.isNotEmpty() }).joinToString("_")
+            val oStripped = stripCommonPrefixes(oNorm.split("_").filter { it.isNotEmpty() }).joinToString("_")
+            dNorm == qNorm || oNorm == qNorm ||
+                (qStripped.isNotEmpty() && (dStripped == qStripped || oStripped == qStripped))
+        }?.let { return it }
+
+        // 3. Semantischer Rollen-Fallback (nur für sichere, eindeutige Rollen)
+        val queryRole = detectRoleFromName(trimmed)
+        if (queryRole != SignalRole.UNKNOWN && queryRole != SignalRole.MEDIA_NAV_SAFE && queryRole != SignalRole.COLOR_CALM) {
+            pool.firstOrNull { classifySignal(it).role == queryRole }?.let { return it }
+            // Falls explizit "Power" gesucht wird, aber nur diskretes POWER_ON vorhanden ist (und umgekehrt)
+            if (queryRole == SignalRole.POWER_TOGGLE) {
+                pool.firstOrNull { classifySignal(it).role == SignalRole.POWER_ON }?.let { return it }
+            }
+        }
+
+        return null
     }
 
     private fun fuzzyNear(a: String, b: String, maxDist: Int): Boolean {

@@ -290,6 +290,7 @@ private fun IrBridgeRoot(viewModel: MainViewModel) {
                                 onImportText = viewModel::importFromText,
                                 onLoadSample = viewModel::loadSampleRemote,
                                 onRenameRemote = viewModel::renameRemote,
+                                onAutoMapRemote = viewModel::autoMapRemote,
                                 onDeleteRemote = viewModel::deleteRemote,
                                 onUpdateSignal = viewModel::updateSignal,
                                 onDeleteSignal = viewModel::deleteSignal,

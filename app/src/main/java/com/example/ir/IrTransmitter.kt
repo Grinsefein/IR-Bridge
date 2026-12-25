@@ -9,6 +9,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 data class IrHardwareInfo(
@@ -34,6 +35,7 @@ class IrTransmitter(context: Context) {
         context.getSystemService(Context.CONSUMER_IR_SERVICE) as? ConsumerIrManager
 
     private val txMutex = Mutex()
+    private val toggleState = ConcurrentHashMap<String, Int>()
 
     fun getHardwareInfo(): IrHardwareInfo {
         val hasEmitter = try {
@@ -76,7 +78,23 @@ class IrTransmitter(context: Context) {
         repeatCount: Int = 1,
         legacyMode: Boolean = false,
     ): IrTransmitResult = withContext(Dispatchers.IO) {
-        val encodedResult = IrProtocolEncoder.encode(signal, legacyMode)
+        val toggleBit = if (!signal.type.equals("raw", ignoreCase = true) &&
+            IrProtocolEncoder.isToggleProtocol(signal.protocol)
+        ) {
+            // Pro Fernbedienung + Protokoll das Toggle-Bit bei jedem neuen Tastendruck wechseln
+            val key = "${signal.remoteId}:${signal.protocol?.trim()?.lowercase()}"
+            val next = ((toggleState[key] ?: 0) xor 1)
+            toggleState[key] = next
+            next
+        } else {
+            0
+        }
+
+        val encodedResult = IrProtocolEncoder.encode(
+            signal = signal,
+            legacyMode = legacyMode,
+            toggleBit = toggleBit,
+        )
         val encoded = encodedResult.getOrElse { err ->
             return@withContext IrTransmitResult(
                 success = false,

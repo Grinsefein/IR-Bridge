@@ -203,27 +203,14 @@ object RoutineJsonCodec {
         if (buttonQuery.isEmpty()) return null
 
         val pool = if (remoteQuery.isNotEmpty()) {
-            val rq = remoteQuery.lowercase()
-            val rSlug = FlipperIrParser.toSlug(remoteQuery)
-            val matchedRemote = remotes.firstOrNull {
-                it.id.toString() == rq ||
-                    it.name.lowercase() == rq ||
-                    it.sourceFileName.removeSuffix(".ir").lowercase() == rq ||
-                    FlipperIrParser.toSlug(it.name) == rSlug
-            } ?: return null
+            val matchedRemote = RecommendationEngine.findMatchingRemote(remoteQuery, remotes)
+                ?: return null
             signals.filter { it.remoteId == matchedRemote.id }
         } else {
             signals
         }
 
-        val bq = buttonQuery.lowercase()
-        val bSlug = FlipperIrParser.toSlug(buttonQuery)
-        return pool.firstOrNull {
-            it.displayName.lowercase() == bq ||
-                it.originalName.lowercase() == bq ||
-                FlipperIrParser.toSlug(it.displayName) == bSlug ||
-                FlipperIrParser.toSlug(it.originalName) == bSlug
-        }
+        return RecommendationEngine.findBestMatchingSignal(buttonQuery, pool)
     }
 
     internal fun parseDelayMs(stepObj: JSONObject): Long {

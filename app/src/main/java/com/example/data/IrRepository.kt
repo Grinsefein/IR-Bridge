@@ -238,6 +238,23 @@ class IrRepository(
         db.signalDao().update(signal)
     }
 
+    suspend fun resetRoleOverridesForRemote(remoteId: Long): Int {
+        val signals = db.signalDao().getByRemote(remoteId)
+        val updated = signals.mapNotNull { sig ->
+            val suggestedAccent = FlipperIrParser.suggestAccentTag(sig.displayName)
+            if (sig.roleOverride != null || sig.accentTag != suggestedAccent) {
+                sig.copy(
+                    roleOverride = null,
+                    accentTag = if (sig.accentTag == "default") suggestedAccent else sig.accentTag,
+                )
+            } else {
+                null
+            }
+        }
+        updated.forEach { db.signalDao().update(it) }
+        return signals.size
+    }
+
     suspend fun deleteSignal(signalId: Long) {
         db.signalDao().deleteById(signalId)
     }
@@ -329,40 +346,24 @@ class IrRepository(
     ): IrTransmitResult {
         val remotes = db.remoteDao().getAll()
         val signals = db.signalDao().getAll()
-        val normalizedBtn = buttonQuery.trim().lowercase()
-        val btnSlug = FlipperIrParser.toSlug(buttonQuery)
 
         val candidateSignals = if (!remoteQuery.isNullOrBlank()) {
-            val rq = remoteQuery.trim().lowercase()
-            val rSlug = FlipperIrParser.toSlug(remoteQuery)
-            val matchedRemote = remotes.firstOrNull {
-                it.id.toString() == rq ||
-                    it.name.lowercase() == rq ||
-                    it.sourceFileName.removeSuffix(".ir").lowercase() == rq ||
-                    FlipperIrParser.toSlug(it.name) == rSlug
-            }
+            val matchedRemote = com.example.routine.RecommendationEngine.findMatchingRemote(remoteQuery, remotes)
             if (matchedRemote != null) {
                 signals.filter { it.remoteId == matchedRemote.id }
             } else {
-                signals.filter { remote ->
-                    val rName = remotes.firstOrNull { it.id == remote.remoteId }?.name.orEmpty().lowercase()
-                    rName.contains(rq)
-                }
+                emptyList()
             }
         } else {
             signals
         }
 
-        val match = candidateSignals.firstOrNull {
-            it.displayName.lowercase() == normalizedBtn ||
-                it.originalName.lowercase() == normalizedBtn ||
-                FlipperIrParser.toSlug(it.displayName) == btnSlug ||
-                FlipperIrParser.toSlug(it.originalName) == btnSlug
-        } ?: return IrTransmitResult(
-            success = false,
-            simulated = false,
-            message = "Taste \"$buttonQuery\"${if (!remoteQuery.isNullOrBlank()) " in \"$remoteQuery\"" else ""} nicht gefunden.",
-        )
+        val match = com.example.routine.RecommendationEngine.findBestMatchingSignal(buttonQuery, candidateSignals)
+            ?: return IrTransmitResult(
+                success = false,
+                simulated = false,
+                message = "Taste \"$buttonQuery\"${if (!remoteQuery.isNullOrBlank()) " in \"$remoteQuery\"" else ""} nicht gefunden.",
+            )
 
         return sendSignal(match, source = source, repeatOverride = repeatOverride)
     }
