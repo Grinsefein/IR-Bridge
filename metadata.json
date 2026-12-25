@@ -1,0 +1,6 @@
+{
+  "name": "IR-Bridge",
+  "description": "Flipper Zero .ir-Dateien importieren, Tasten umbenennen, Routinen planen und per lokalem HTTP-Server mit Home Assistant steuern.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

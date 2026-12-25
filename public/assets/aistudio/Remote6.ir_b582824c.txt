@@ -1,0 +1,44 @@
+Filetype: IR signals file
+Version: 1
+# 
+name: An
+type: parsed
+protocol: NECext
+address: 00 EF 00 00
+command: 03 FC 00 00
+# 
+name: Aus
+type: parsed
+protocol: NECext
+address: 00 EF 00 00
+command: 02 FD 00 00
+# 
+name: Fade
+type: parsed
+protocol: NECext
+address: 00 EF 00 00
+command: 13 EC 00 00
+# 
+name: Hell
+type: raw
+frequency: 38000
+duty_cycle: 0.330000
+data: 214 1524 214 505 320 1029 142 8998 110 2170 298 13555 218 77797 352 2615 691
+# 
+name: Dunkel
+type: parsed
+protocol: NECext
+address: 00 EF 00 00
+command: 01 FE 00 00
+# 
+name: Blau
+type: parsed
+protocol: NECext
+address: 00 EF 00 00
+command: 11 EE 00 00
+# 
+name: Grun
+type: parsed
+protocol: NECext
+address: 00 EF 00 00
+command: 09 F6 00 00

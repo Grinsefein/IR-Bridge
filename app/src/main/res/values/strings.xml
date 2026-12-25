@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">IR-Bridge</string>
+    <string name="notification_channel_bridge">IR-Bridge Server</string>
+    <string name="notification_channel_routines">IR-Routinen</string>
+    <string name="bridge_running_title">IR-Bridge aktiv</string>
+    <string name="bridge_running_text">Lokale API erreichbar unter %1$s</string>
+</resources>
